@@ -237,5 +237,26 @@ func (impl *UserDaoImpl) Insert(u *AuthUser) (int64, error) {
 ````
 
 
+## 生成工具的后台服务
+
+`gobatis` 每处理一个文件都要把它的依赖包重新解析一遍，而 `go generate ./...` 会为
+每条 `//go:generate gobatis xxx.go` 起一个进程，同样的包就被反复解析。为此生成命令
+默认会把任务交给一个后台服务（默认 `127.0.0.1:7719`）：
+
+- 解析结果按工程缓存，同一个工程里的后续任务直接复用；只有参与解析的源文件改过
+  （或者包里增删了文件）才重新解析。生成出来的 `*.gobatis.go`、`*-gen.go` 和
+  `_test.go` 不参与解析，重写它们不会让缓存失效。
+- 后台服务空闲 10 分钟没有任务就自己退出；任务串行执行（工作目录和环境变量都是
+  进程级的）。
+- 连不上、被禁用、启动失败时自动退回进程内生成：结果一样，只是慢一些。
+- 重新编译过 `gobatis` 之后，还在后台跑着的旧服务会因为版本不一致被自动重启。
+
+```sh
+gobatis status            # 查看地址、进程号、已处理任务数和缓存的工程数
+gobatis stop              # 停止后台服务
+GOBATIS_NO_DAEMON=1 go generate ./...       # 完全不用后台服务
+GOBATIS_DAEMON_ADDR=7799 go generate ./...  # 换个端口
+```
+
 ## 注意
 GoBatis 是基于 [osm](https://github.com/yinshuwei/osm) 的基础上修改来的，goparser 则是在 [light](https://github.com/arstd/light) 的基础上修改来的, reflectx 则从 [sqlx](https://github.com/jmoiron/sqlx) 拷贝过来的

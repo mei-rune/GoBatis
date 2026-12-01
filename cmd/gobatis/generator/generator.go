@@ -23,16 +23,35 @@ import (
 	"github.com/runner-mei/GoBatis/cmd/gobatis/goparser2/astutil"
 )
 
-var (
-	check       = os.Getenv("gobatis_check") == "true"
-	beforeClean = os.Getenv("gobatis_clean_before_check") == "true"
-	afterClean  = os.Getenv("gobatis_clean_after_check") == "true"
-)
+// 这些开关读的是环境变量，所以必须在用的时候才去取：后台服务里一个进程
+// 会连续执行多个任务，每个任务的环境变量是不一样的（见 daemon 包），
+// 在包初始化时读一次就会把第一个任务的环境当成所有任务的环境。
+func checking() bool         { return os.Getenv("gobatis_check") == "true" }
+func cleanBeforeCheck() bool { return os.Getenv("gobatis_clean_before_check") == "true" }
+func cleanAfterCheck() bool  { return os.Getenv("gobatis_clean_after_check") == "true" }
 
 type Generator struct {
 	dbCompatibility  bool
 	annotationPrefix string
 	tagName          string
+	// parseCtx 是外部注入的解析上下文，为 nil 时每个文件各建一个。
+	// 后台服务会传进来一个跨任务复用的上下文，让同一个包只解析一次。
+	parseCtx *astutil.Context
+}
+
+// SetParseContext 指定解析上下文，多个文件的解析结果可以共用。
+//
+// 传 nil 表示退回原来的行为：每个文件一套全新的上下文。
+func (cmd *Generator) SetParseContext(ctx *astutil.Context) {
+	cmd.parseCtx = ctx
+}
+
+// context 返回本次解析使用的上下文。
+func (cmd *Generator) context() *astutil.Context {
+	if cmd.parseCtx != nil {
+		return cmd.parseCtx
+	}
+	return astutil.NewContext(nil)
 }
 
 func (cmd *Generator) Flags(fs *flag.FlagSet) *flag.FlagSet {
@@ -67,7 +86,7 @@ func (cmd *Generator) runFile(filename string) error {
 	// dir := filepath.Dir(pa)
 
 	ctx := &goparser2.ParseContext{
-		Context: astutil.NewContext(nil),
+		Context: cmd.context(),
 		Mapper: goparser2.TypeMapper{
 			TagName: cmd.tagName,
 		},
@@ -116,13 +135,13 @@ func (cmd *Generator) runFile(filename string) error {
 		return err
 	}
 
-	if beforeClean {
+	if cleanBeforeCheck() {
 		exists := false
 		if _, err := os.Stat(targetFile + ".old"); err == nil {
 			exists = true
 		}
 
-		if exists && beforeClean {
+		if exists && cleanBeforeCheck() {
 			os.Remove(targetFile + ".old")
 			exists = false
 		}
@@ -141,7 +160,7 @@ func (cmd *Generator) runFile(filename string) error {
 	exec.Command("goimports", "-w", targetFile+".tmp").Run()
 	goImports(targetFile + ".tmp")
 
-	if check { // nolint: nestif
+	if checking() { // nolint: nestif
 		if _, err := os.Stat(targetFile + ".old"); err == nil {
 			actual := readFile(targetFile+".tmp", false)
 			excepted := readFile(targetFile+".old", false)
@@ -157,7 +176,7 @@ func (cmd *Generator) runFile(filename string) error {
 				}
 			} else {
 				fmt.Println("[SUCC]", targetFile, " ok......")
-				if afterClean {
+				if cleanAfterCheck() {
 					os.Remove(targetFile + ".old")
 				}
 			}
